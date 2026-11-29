@@ -6,16 +6,20 @@ deve avere qui il proprio tetto; i default dei settings e i fallback nel
 codice leggono da questo file, mai numeri letterali sparsi.
 
 Tetto teorico complessivo (escluso `.git` e `data/portfolio`, `data/prices`):
-backup ~50 MB, log ~8 MB, storico profiler ~3 MB, cache figure 100 MB,
-page_artifacts ~15 MB.
+backup ~55 MB (10 cartelle da ~2 MB + una copia del database benchmark da
+~35 MB), log ~8 MB, storico profiler ~3 MB, cache figure 100 MB (in pratica
+pochi MB: la pulizia automatica toglie file vecchi e orfani), page_artifacts
+~15 MB.
 """
 
-# Backup: cartelle timestamp in `backups/` (~4,7 MB l'una), potate da
-# `persistence.storage._prune_backups` a ogni save.
+# Backup: cartelle timestamp in `backups/` (~2 MB l'una, senza il database
+# benchmark), potate da `persistence.storage._prune_backups` a ogni save. Il
+# database benchmark ha UNA copia, `backups/benchmarks_ultimo.sqlite3`,
+# riscritta solo quando il database cambia.
 BACKUP_KEEP_LAST_N = 10
 # Salvataggi automatici (aggiornamento quotazioni): al massimo un bundle di backup
 # ogni 30 minuti. I salvataggi manuali (operazioni, strumenti, impostazioni) fanno
-# sempre il backup. Ogni bundle pesa ~30 MB e costa ~0,3 s.
+# sempre il backup. Ogni bundle pesa ~2 MB e costa pochi decimi di secondo.
 BACKUP_AUTO_MIN_INTERVAL_MINUTES = 30
 
 # Log applicativo: RotatingFileHandler, tetto = MAX_BYTES * (1 + BACKUP_COUNT).
@@ -34,6 +38,11 @@ FIGURE_CACHE_MAX_MB = 100
 # firme cambiano a ogni variazione dei dati, le versioni vecchie non si
 # riusano piu'. Prima: 4.766 file per le sole figure per strumento.
 FIGURE_CACHE_MAX_VARIANTS_PER_CHART = 3
+
+# Pulizia automatica delle cache su disco (figure + page_artifacts): al piu' una
+# volta ogni N ore per processo, all'inizio del pre-warm (prima non partiva mai
+# da sola: solo dal pulsante «Ottimizza cache» di Gestione dati).
+CACHE_MAINTENANCE_INTERVAL_HOURS = 6
 
 # Archivio letture di prezzo (`data/cache/letture_intraday.sqlite3`, TM-05): giorni conservati, potatura per data.
 READINGS_RETENTION_DAYS = 400

@@ -1275,7 +1275,8 @@ def _prune_backups(keep_last_n=None):
 
 
 BACKUP_MANIFEST_NAME = "manifest.json"
-_SQLITE_BACKUP_NAME = "benchmarks.sqlite3"
+_SQLITE_BACKUP_NAME = "benchmarks.sqlite3"  # solo nei backup precedenti al 2026-11-29
+_BENCHMARK_SAFETY_COPY_NAME = "benchmarks_ultimo.sqlite3"
 
 
 def _backup_source_files():
@@ -1417,6 +1418,37 @@ def restore_backup_bundle(name):
     return restored
 
 
+def _refresh_benchmark_safety_copy(db_path):
+    """Tiene UNA copia del database benchmark in `backups/benchmarks_ultimo.sqlite3`.
+
+    Si riscrive solo se il database (o il suo WAL) e' piu' recente della copia.
+    Usa l'API di backup di SQLite per un file consistente anche con il WAL.
+    Ritorna il percorso se la copia e' stata riscritta, altrimenti None. Le cartelle
+    datate non la contengono piu': il ripristino la usa solo nei backup vecchi che
+    ancora hanno `benchmarks.sqlite3` al loro interno.
+    """
+    import sqlite3
+    from contextlib import closing
+
+    target = os.path.join(BACKUP_DIR, _BENCHMARK_SAFETY_COPY_NAME)
+    tmp = target + ".tmp"
+    try:
+        newest = max(os.path.getmtime(p) for p in (str(db_path), str(db_path) + "-wal") if os.path.exists(p))
+        if os.path.exists(target) and os.path.getmtime(target) >= newest:
+            return None
+        with closing(sqlite3.connect(str(db_path))) as source, closing(sqlite3.connect(tmp)) as destination:
+            source.backup(destination)
+        os.replace(tmp, target)
+        return target
+    except (OSError, sqlite3.Error):
+        logger.warning("Copia di sicurezza dei benchmark non aggiornata", exc_info=True)
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return None
+
+
 def create_backup_bundle(tag=None):
     _ensure_dir(BACKUP_DIR)
     stamp = tag or datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
@@ -1428,16 +1460,14 @@ def create_backup_bundle(tag=None):
             dst = os.path.join(folder, os.path.basename(src))
             shutil.copy2(src, dst)
             copied.append(dst)
-    # SQLite in WAL: usare backup API per un file consistente, non shutil.copy2
-    # che copierebbe solo il DB principale ignorando le transazioni nel WAL.
+    # Il database benchmark (~35 MB, dati pubblici riscaricabili) non si copia in
+    # ogni cartella datata: ne esiste una sola copia di sicurezza in `backups/`.
     from core.verified_benchmarks import IndexStore
-    import sqlite3
-    db_path=IndexStore().path
+    db_path = IndexStore().path
     if db_path.exists():
-        target=os.path.join(folder,_SQLITE_BACKUP_NAME)
-        with sqlite3.connect(str(db_path)) as source, sqlite3.connect(target) as destination:
-            source.backup(destination)
-        copied.append(target)
+        safety_copy = _refresh_benchmark_safety_copy(db_path)
+        if safety_copy:
+            copied.append(safety_copy)
     try:
         _write_backup_manifest(folder)
     except OSError:

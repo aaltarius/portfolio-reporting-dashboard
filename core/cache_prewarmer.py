@@ -4,6 +4,7 @@ core/cache_prewarmer.py — Pre-warming background della cache figure.
 from __future__ import annotations
 import json
 import logging
+import os
 import threading
 import time
 from datetime import datetime
@@ -155,6 +156,50 @@ def run_initial_prewarm(ctx: Any, theme: Any, settings: dict, prewarm_fn: "Calla
     return True
 
 
+_maintenance_lock = threading.Lock()
+_last_maintenance_ts: float = 0.0
+
+
+def run_cache_maintenance(*, force: bool = False) -> dict[str, Any] | None:
+    """Pulizia automatica delle cache su disco (figure e page_artifacts).
+
+    Applica i tetti di `core/volume_policy.py` (eta', dimensione, varianti per
+    figura, versioni per pagina) e toglie i file orfani. Prima partiva solo dal
+    pulsante «Ottimizza cache» di Gestione dati, quindi i tetti non erano
+    rispettati. Al piu' una volta ogni `CACHE_MAINTENANCE_INTERVAL_HOURS` per
+    processo. Non solleva mai: un errore di pulizia non deve fermare l'app.
+    Ritorna il rapporto, o None se saltata.
+    """
+    global _last_maintenance_ts
+    # Sotto pytest (anche AppTest) non si tocca mai la cache reale in data/.
+    if not force and os.environ.get("PYTEST_CURRENT_TEST"):
+        return None
+    from core.volume_policy import CACHE_MAINTENANCE_INTERVAL_HOURS
+
+    with _maintenance_lock:
+        now = time.time()
+        if not force and (now - _last_maintenance_ts) < CACHE_MAINTENANCE_INTERVAL_HOURS * 3600:
+            return None
+        _last_maintenance_ts = now
+    report: dict[str, Any] = {}
+    try:
+        from core.cache_orchestrator import get_registered_figure_cache
+
+        report["figures"] = get_registered_figure_cache().maintain_cache(
+            migrate_legacy=True, remove_orphans=True, enforce_limits=True
+        )
+    except Exception as exc:
+        logger.warning("Pulizia cache figure non eseguita: %s", exc)
+    try:
+        from core.page_cache import prune_page_artifact_disk_cache
+
+        report["page_artifacts"] = prune_page_artifact_disk_cache()
+    except Exception as exc:
+        logger.warning("Pulizia page artifacts non eseguita: %s", exc)
+    logger.info("Pulizia automatica cache: %s", report)
+    return report
+
+
 def _do_prewarm(ctx: Any, theme: Any, settings: dict, prewarm_fn: "Callable[..., Any]") -> None:
     """
     Esegue il pre-warming: build e salva su disco le figure principali.
@@ -164,6 +209,7 @@ def _do_prewarm(ctx: Any, theme: Any, settings: dict, prewarm_fn: "Callable[...,
     qui: core/ non deve dipendere da ui/ (violazione di layering corretta
     nel Master Plan v5.0, Fase 1 Task 1.5).
     """
+    run_cache_maintenance()
     from core.cache_orchestrator import get_registered_figure_cache
     from core.figure_cache import CachingStrategy
     from core.cache_signatures import build_portfolio_data_signature, theme_signature, charts_settings_signature
