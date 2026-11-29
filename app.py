@@ -583,8 +583,9 @@ if os.getenv("PORTFOLIO_TESTING") == "1":
     app_logger.info("Pre-warming disabilitato in modalita test.")
 else:
     try:
-        from core.cache_prewarmer import should_prewarm, trigger_background_prewarm, compute_prewarm_signature, run_initial_prewarm, mark_prewarm_deferred
+        from core.cache_prewarmer import should_prewarm, trigger_background_prewarm, compute_prewarm_signature, run_initial_prewarm, mark_prewarm_deferred, start_cache_maintenance_background
         from ui.prewarm_bundle import run_prewarm_bundle
+        start_cache_maintenance_background()  # VOL-01: pulizia cache vecchia/orfana, in background, max 1 volta ogni 6 ore
         from core.render_profiler import persist_pre_render_event
         with _logged_app_phase("pre_render"):
             _cfg_strategy = resolve_figure_cache_strategy(settings, st.session_state)

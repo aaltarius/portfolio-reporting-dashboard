@@ -200,6 +200,23 @@ def run_cache_maintenance(*, force: bool = False) -> dict[str, Any] | None:
     return report
 
 
+def start_cache_maintenance_background() -> bool:
+    """Lancia `run_cache_maintenance` in un thread daemon, senza bloccare l'avvio.
+
+    Va chiamata a ogni esecuzione dell'app, indipendentemente dal pre-warm (che
+    spesso viene rinviato): il limite di una volta ogni N ore e' dentro
+    `run_cache_maintenance`. Ritorna True se il thread e' stato avviato.
+    """
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return False
+    from core.volume_policy import CACHE_MAINTENANCE_INTERVAL_HOURS
+
+    if (time.time() - _last_maintenance_ts) < CACHE_MAINTENANCE_INTERVAL_HOURS * 3600:
+        return False
+    threading.Thread(target=run_cache_maintenance, daemon=True, name="CacheMaintenance").start()
+    return True
+
+
 def _do_prewarm(ctx: Any, theme: Any, settings: dict, prewarm_fn: "Callable[..., Any]") -> None:
     """
     Esegue il pre-warming: build e salva su disco le figure principali.
