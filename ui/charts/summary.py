@@ -7,7 +7,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import plotly.io as pio
 
-from core.domain.returns import simple_period_return, trailing_period_return
+from core.domain.returns import simple_period_return, trailing_calendar_return
 from core.domain.risk import build_drawdown_series, rolling_sharpe, rolling_volatility_annualized
 from persistence.storage import APP_VERSION, default_settings
 from ui.charts.settings import apply_settings
@@ -418,7 +418,7 @@ def build_summary_figures(summary_payload, settings=None, include_advanced=True,
             figures["pl_scatter"] = _build_or_cache("summary_pl_scatter", _build_pl_scatter)
 
     if include_advanced and not hist.empty and len(hist) >= 26:
-        rr_series = trailing_period_return(hist["indice"], 52)
+        rr_series = trailing_calendar_return(hist["indice"], hist["date_dt"], 12)  # DEF-02: 12 mesi di calendario
         rr_colors = [P["green"] if v is not None and (not np.isnan(v)) and (v >= 0) else P["red"] for v in rr_series]
 
         def _build_rolling_12m():

@@ -7,6 +7,9 @@ per evitare import circolari.
 import logging
 import math
 import json, os, shutil, hashlib, time
+import threading
+import uuid
+from contextlib import contextmanager
 from core.volume_policy import BACKUP_AUTO_MIN_INTERVAL_MINUTES, BACKUP_KEEP_LAST_N, FIGURE_CACHE_CLEANUP_DAYS, FIGURE_CACHE_MAX_MB
 from datetime import datetime, date
 import pandas as pd
@@ -121,7 +124,7 @@ def _migrate_json_to_data_dir():
 # ---------------------------------------------------------------------------
 # Domain constants
 # ---------------------------------------------------------------------------
-APP_VERSION    = "5.7.21"
+APP_VERSION    = "5.7.22"
 SCHEMA_VERSION = "3.4"
 
 TIPI_EVENTO_PORTAFOGLIO = [
@@ -218,7 +221,9 @@ def _read_portfolio_file_strict(path, default):
 def _write_json_file(path, payload):
     # Scrittura atomica: scrivi su tmp nella stessa dir, poi rinomina.
     # Evita file vuoti se il processo viene interrotto a metà write.
-    tmp = path + ".tmp"
+    # Nome temporaneo unico per processo e thread: due scritture contemporanee
+    # non si pestano il file a vicenda (DS-01).
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(payload, f, indent=2, ensure_ascii=False, default=str)
@@ -1039,7 +1044,9 @@ def _event_sort_key(evento):
 def _new_event_id(data, prefix="evt"):
     seq = int(data.get("_event_seq", 0) or 0) + 1
     data["_event_seq"] = seq
-    return f"{prefix}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{seq:05d}"
+    # Il contatore riparte da ogni dizionario caricato: due carrelli o due processi
+    # nello stesso secondo darebbero lo stesso ID. Il suffisso casuale lo rende unico.
+    return f"{prefix}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{seq:05d}_{uuid.uuid4().hex[:6]}"
 
 
 def _normalize_event_record(ev):
@@ -1378,8 +1385,19 @@ def verify_backup_bundle(name, deep=False):
 
 
 def restore_backup_bundle(name):
-    """Ripristina i file dati da un backup. Ritorna i nomi dei file ripristinati."""
+    """Ripristina i file dati da un backup. Ritorna i nomi dei file ripristinati.
+
+    Un backup con manifest incoerente (file mancante, dimensione diversa) viene RIFIUTATO
+    prima di toccare qualsiasi file del portafoglio: copiare a meta' lascerebbe dati misti.
+    I backup precedenti al manifest restano ripristinabili.
+    """
     folder = resolve_backup_folder(name)
+    check = verify_backup_bundle(name)
+    if check["problems"]:
+        raise ValueError(
+            "Ripristino rifiutato, il backup non e' integro: " + "; ".join(check["problems"])
+            + ". Nessun file e' stato toccato."
+        )
     restored = []
     for target in [DATA_FILE, SETTINGS_FILE, QUOTES_LOG_FILE, SNAPSHOTS_FILE,
                    SATOR_DECISIONS_FILE, MARKET_LIVE_FILE, META_FILE]:
@@ -1926,6 +1944,75 @@ def _should_backup_before_save(settings, *, automatic: bool) -> bool:
     return (time.time() - newest) >= BACKUP_AUTO_MIN_INTERVAL_MINUTES * 60
 
 
+_DATA_LOCK_TIMEOUT_SECONDS = 30.0
+_data_thread_lock = threading.RLock()
+_data_lock_state = threading.local()
+
+
+@contextmanager
+def _data_write_lock(timeout: float | None = None):
+    """Blocco esclusivo, tra thread E tra processi, sulla lettura-unione-scrittura di
+    `portafoglio_data.json` (DS-01).
+
+    Senza questo blocco due `save_data()` leggono entrambe il file prima che la prima lo
+    sostituisca e la seconda cancella l'evento della prima, dichiarando comunque successo.
+    Il blocco di sistema sul file `.lock` si libera da solo se il processo muore.
+    Rientrante nello stesso thread. Scaduto il tempo lancia `TimeoutError`: meglio un
+    salvataggio rifiutato con un messaggio che un dato perso in silenzio.
+    """
+    depth = getattr(_data_lock_state, "depth", 0)
+    if depth:
+        _data_lock_state.depth = depth + 1
+        try:
+            yield
+        finally:
+            _data_lock_state.depth -= 1
+        return
+    limit = _DATA_LOCK_TIMEOUT_SECONDS if timeout is None else timeout
+    deadline = time.monotonic() + limit
+    if not _data_thread_lock.acquire(timeout=limit):
+        raise TimeoutError("Salvataggio rifiutato: un altro salvataggio dei dati e' ancora in corso.")
+    handle = None
+    try:
+        _ensure_dir(os.path.dirname(DATA_FILE))
+        handle = open(DATA_FILE + ".lock", "a+b")
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(
+                        "Salvataggio rifiutato: un altro programma sta scrivendo i dati del portafoglio."
+                    ) from None
+                time.sleep(0.05)
+        _data_lock_state.depth = 1
+        try:
+            yield
+        finally:
+            _data_lock_state.depth = 0
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+    finally:
+        if handle is not None:
+            handle.close()
+        _data_thread_lock.release()
+
+
 _WIPE_GUARD_MIN_EVENTS = 5  # sotto questa soglia si puo' cancellare tutto un evento alla volta senza falsi allarmi
 
 
@@ -1970,50 +2057,62 @@ def save_data(data, *, include_storico: bool = True, automatic: bool = False, al
 
     # Extract storico_prezzi for separate hybrid JSON-Parquet storage
     storico_prezzi = data.get("storico_prezzi", {})
+    storico_ok = True
     if include_storico:
-        save_storico_prezzi_hybrid(storico_prezzi, STORICO_PREZZI_FILE)
+        storico_ok = bool(save_storico_prezzi_hybrid(storico_prezzi, STORICO_PREZZI_FILE))
+        if not storico_ok:
+            # I file validi precedenti restano intatti (scrittura atomica), ma i prezzi nuovi non sono
+            # su disco: non si dichiara un successo pieno.
+            logger.error("save_data: storico prezzi NON salvato; i prezzi aggiornati andranno persi al riavvio.")
 
-    merged_strumenti, merged_eventi, merged_master = _merge_concurrent_writes(data)
+    # DS-01: lettura del disco, unione e scrittura sono un'unica sezione esclusiva. Fuori da qui due
+    # salvataggi sovrapposti leggono entrambi lo stesso file e il secondo cancella l'evento del primo.
+    with _data_write_lock():
+        merged_strumenti, merged_eventi, merged_master = _merge_concurrent_writes(data)
 
-    derived = {
-        "operazioni": data.get("operazioni", []),
-        "proventi": data.get("proventi", []),
-        "registro_liquidita": data.get("registro_liquidita", []),
-    }
-    ours_ids = {str(e.get("event_id") or "") for e in (data.get("registro_eventi") or []) if isinstance(e, dict)}
-    merged_ids = {str(e.get("event_id") or "") for e in merged_eventi if isinstance(e, dict)}
-    if ours_ids != merged_ids:
-        # L'unione ha aggiunto/tolto eventi di un altro processo: i registri derivati della sessione sono
-        # vecchi. Si rigenerano dagli eventi uniti, mai dalla vista in memoria.
-        tmp = {"registro_eventi": merged_eventi}
-        rebuild_derived_registers(tmp)
-        derived = {k: tmp[k] for k in derived}
-    last_quotes = data.get("last_quotes_update")
-    on_disk_quotes = _read_json_file(DATA_FILE, {}).get("last_quotes_update") if os.path.exists(DATA_FILE) else None
-    if isinstance(on_disk_quotes, str) and (not isinstance(last_quotes, str) or on_disk_quotes > last_quotes):
-        last_quotes = on_disk_quotes
+        derived = {
+            "operazioni": data.get("operazioni", []),
+            "proventi": data.get("proventi", []),
+            "registro_liquidita": data.get("registro_liquidita", []),
+        }
+        def _by_id(events):
+            return {str(e.get("event_id") or ""): e for e in (events or []) if isinstance(e, dict)}
 
-    core = {
-        "schema_version": SCHEMA_VERSION,
-        "portfolio_id": data.get("portfolio_id", "main"),
-        "strumenti": _strip_benchmark_instruments(merged_strumenti),
-        "operazioni": derived["operazioni"],
-        "storico_prezzi": {},  # Empty reference (loaded separately from Parquet/JSON)
-        "proventi": derived["proventi"],
-        "last_quotes_update": last_quotes,
-        "instrument_master": _strip_benchmark_master(merged_master or _build_instrument_master(merged_strumenti)),
-        "registro_eventi": merged_eventi,
-        "registro_liquidita": derived["registro_liquidita"],
-        "cache_posizioni": data.get("cache_posizioni", {}),
-        "cache_storico_portafoglio": data.get("cache_storico_portafoglio", {}),
-        "cache_lookup_strumenti": data.get("cache_lookup_strumenti", {}),
-    }
-    core = _normalize_portfolio_data_payload(core)
-    _write_json_file(DATA_FILE, core)
+        # Basta che il CONTENUTO degli eventi uniti differisca da quello della sessione (eventi di un altro
+        # processo aggiunti o tolti, ma anche un evento con lo stesso ID modificato altrove) perche' i
+        # registri derivati della sessione siano vecchi: si rigenerano dagli eventi uniti. L'ordine non conta.
+        if _by_id(merged_eventi) != _by_id(data.get("registro_eventi")):
+            tmp = {"registro_eventi": merged_eventi}
+            rebuild_derived_registers(tmp)
+            derived = {k: tmp[k] for k in derived}
+        last_quotes = data.get("last_quotes_update")
+        on_disk_quotes = _read_json_file(DATA_FILE, {}).get("last_quotes_update") if os.path.exists(DATA_FILE) else None
+        if isinstance(on_disk_quotes, str) and (not isinstance(last_quotes, str) or on_disk_quotes > last_quotes):
+            last_quotes = on_disk_quotes
+
+        core = {
+            "schema_version": SCHEMA_VERSION,
+            "portfolio_id": data.get("portfolio_id", "main"),
+            "strumenti": _strip_benchmark_instruments(merged_strumenti),
+            "operazioni": derived["operazioni"],
+            "storico_prezzi": {},  # Empty reference (loaded separately from Parquet/JSON)
+            "proventi": derived["proventi"],
+            "last_quotes_update": last_quotes,
+            "instrument_master": _strip_benchmark_master(merged_master or _build_instrument_master(merged_strumenti)),
+            "registro_eventi": merged_eventi,
+            "registro_liquidita": derived["registro_liquidita"],
+            "cache_posizioni": data.get("cache_posizioni", {}),
+            "cache_storico_portafoglio": data.get("cache_storico_portafoglio", {}),
+            "cache_lookup_strumenti": data.get("cache_lookup_strumenti", {}),
+        }
+        core = _normalize_portfolio_data_payload(core)
+        _write_json_file(DATA_FILE, core)
     # Le quotazioni live (NON benchmark) hanno un JSON autonomo.
     _save_market_live(data.get('market_live_data',{}))
     meta = load_meta()
-    meta.setdefault("runtime", {})["last_successful_save"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+    runtime_meta = meta.setdefault("runtime", {})
+    runtime_meta["last_successful_save"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+    runtime_meta["last_storico_save_ok"] = storico_ok
     save_meta(meta)
     logger.info(
         "Dati salvati: strumenti=%s operazioni=%s proventi=%s storico_date=%s",

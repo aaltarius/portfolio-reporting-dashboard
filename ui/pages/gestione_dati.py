@@ -1228,7 +1228,7 @@ def render_gestione_dati(tab: DeltaGenerator, ctx: SimpleNamespace) -> None:
                             st.success("Contenuto verificato: tutti i file corrispondono al manifest.")
                 else:
                     st.caption("Backup precedente ai controlli di integrità: non verificabile; potrebbe non contenere storico prezzi e decisioni SATOR.")
-                if rb1.button("♻️ Ripristina backup", width="stretch", key="datahub_restore_backup_btn", type="primary"):
+                if rb1.button("♻️ Ripristina backup", width="stretch", key="datahub_restore_backup_btn", type="primary", disabled=bool(check["problems"])):
                     status_box = st.status("Ripristino backup in corso...", expanded=True)
                     status_box.write("Copia dei file dati dal backup selezionato.")
                     try:

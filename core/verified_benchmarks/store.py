@@ -134,7 +134,11 @@ class IndexStore:
                 items.append((code,day,value,source,datetime.now(timezone.utc).isoformat()))
             except (ValueError,TypeError): continue
         if not items: return 0
-        sql=('INSERT INTO index_prices VALUES (?,?,?,?,?) ON CONFLICT(series_id,date) DO UPDATE SET level=excluded.level, source=excluded.source, imported_at=excluded.imported_at' if replace_existing else 'INSERT OR IGNORE INTO index_prices VALUES (?,?,?,?,?)')
+        # I valori inseriti a mano (provenienza 'manual_user') non vengono mai sovrascritti da un
+        # aggiornamento automatico (ADR-0007): per correggerli si passa dall'importazione manuale,
+        # che ha anteprima, conferma e annullamento. Vale per qualunque percorso di refresh.
+        sql=('INSERT INTO index_prices VALUES (?,?,?,?,?) ON CONFLICT(series_id,date) DO UPDATE SET level=excluded.level, source=excluded.source, imported_at=excluded.imported_at '
+             "WHERE index_prices.source<>'manual_user' OR excluded.source='manual_user'" if replace_existing else 'INSERT OR IGNORE INTO index_prices VALUES (?,?,?,?,?)')
         with _lock,self._connect() as c:
             c.execute('INSERT INTO index_series(series_id,name,provider,currency,return_type,family,last_source) VALUES(?,?,?,?,?,?,?) ON CONFLICT(series_id) DO UPDATE SET last_source=excluded.last_source',
                      (spec.code,spec.label,spec.provider,spec.currency,spec.return_type,spec.family,source))

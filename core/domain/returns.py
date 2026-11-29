@@ -164,8 +164,10 @@ def compute_instrument_stats(
         if len(p_aligned) >= 10 and len(b_aligned) >= 10:
             r_instr = np.diff(np.log(p_aligned.values))
             r_bench = np.diff(np.log(b_aligned.values))
-            if len(r_instr) >= 2 and np.var(r_bench) > 1e-12:
-                beta = float(np.cov(r_instr, r_bench)[0, 1] / np.var(r_bench))
+            # Stesso denominatore (n-1) per covarianza e varianza: np.cov usa ddof=1 e np.var ddof=0, e il
+            # rapporto risultava gonfiato di n/(n-1) (1,125 invece di 1 con due serie identiche e 9 rendimenti).
+            if len(r_instr) >= 2 and np.var(r_bench, ddof=1) > 1e-12:
+                beta = float(np.cov(r_instr, r_bench)[0, 1] / np.var(r_bench, ddof=1))
 
     return {
         "Osservazioni": int(len(p)),
@@ -261,6 +263,45 @@ def trailing_period_return(index_series: pd.Series, periods: int) -> pd.Series:
         (vals[i] / vals[max(0, i - w)] - 1.0) if (i >= w and w > 0) else np.nan
         for i in range(n)
     ]
+    return pd.Series(out, index=index_series.index)
+
+
+def trailing_calendar_return(
+    index_series: pd.Series,
+    dates: pd.Series,
+    months: int = 12,
+    max_gap_days: int = 7,
+) -> pd.Series:
+    """Rendimento sugli ultimi `months` mesi di CALENDARIO di una serie di indice/NAV (DEF-02).
+
+    Per ogni data d si cerca l'ultima osservazione a o prima di `d - months mesi`; se manca, o se dista
+    piu' di `max_gap_days` giorni dalla data di riferimento (buco nei dati), il punto resta NaN invece di
+    usare una finestra diversa in silenzio. A differenza di `trailing_period_return` non conta osservazioni:
+    con dati giornalieri 52 osservazioni sono poche settimane, non 12 mesi. Risultato con lo stesso indice
+    di `index_series`.
+    """
+    values = pd.to_numeric(index_series, errors="coerce").to_numpy(dtype=float)
+    stamps = pd.to_datetime(dates, errors="coerce")
+    out = np.full(len(values), np.nan)
+    valid = ~pd.isna(stamps).to_numpy() & np.isfinite(values)
+    if not valid.any():
+        return pd.Series(out, index=index_series.index)
+    order = np.argsort(stamps.to_numpy(dtype="datetime64[ns]"), kind="stable")
+    ts = stamps.to_numpy(dtype="datetime64[ns]")[order]
+    vals = values[order]
+    ok = valid[order]
+    refs = (pd.DatetimeIndex(ts) - pd.DateOffset(months=months)).to_numpy(dtype="datetime64[ns]")
+    pos = np.searchsorted(ts, refs, side="right") - 1
+    gap = np.timedelta64(int(max_gap_days), "D")
+    result = np.full(len(vals), np.nan)
+    for i in range(len(vals)):
+        j = pos[i]
+        if not ok[i] or j < 0 or not ok[j] or vals[j] == 0:
+            continue
+        if refs[i] - ts[j] > gap:
+            continue
+        result[i] = vals[i] / vals[j] - 1.0
+    out[order] = result
     return pd.Series(out, index=index_series.index)
 
 

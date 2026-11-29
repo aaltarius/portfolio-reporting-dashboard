@@ -390,13 +390,28 @@ def build_reduction_candidates(
                 min(c["quote_possedute"], round(quota_vendita_eur / c["prezzo"]))
                 if c["prezzo"] > 0 else 0
             )
+            if c["prezzo"] > 0 and quote_vendita <= 0:
+                # RB-01: una vendita che in quote intere vale ZERO non produce alcun ricavato. Prima la
+                # quota teorica entrava comunque nel budget del rinforzo (400 euro da zero quote vendute).
+                # Il candidato non e' eseguibile: resta tra i "tenuti", il residuo resta scoperto.
+                tenuti.append({
+                    "ticker": c["ticker"], "name": c["name"],
+                    "motivo": f"{c['perche']} Non vendibile in quote intere: l'importo necessario e' inferiore a una quota.",
+                })
+                continue
+            # Sollievo REALMENTE ottenuto dalle quote intere vendute: non supera mai la quota richiesta (una
+            # quota in piu' per arrotondamento non aumenta il budget) e scende se si arrotonda per difetto.
+            quota_eseguibile = (
+                min(quota, quote_vendita * c["prezzo"] * c["frac"]) if c["prezzo"] > 0 else quota
+            )
             esiti.append({
                 **c,
                 "quota_suggerita_eur": quota,
+                "quota_eseguibile_eur": quota_eseguibile,
                 "quota_vendita_eur": quota_vendita_eur,
                 "quote_vendita": quote_vendita,
             })
-            covered += quota
+            covered += quota_eseguibile
             residuo -= quota
         return esiti, covered, residuo
 

@@ -243,6 +243,11 @@ def save_storico_prezzi_hybrid(storico: dict[str, dict[str, float]], json_path: 
         os.replace(tmp_gzip, gzip_path)
         if tmp_parquet is not None:
             os.replace(tmp_parquet, parquet_path)
+        elif parquet_path.exists():
+            # Il Parquet e' la forma preferita in lettura: se non e' stato riscritto, quello vecchio farebbe
+            # tornare indietro i prezzi appena salvati in JSON. Si toglie; la lettura ripiega sul gzip.
+            parquet_path.unlink()
+            logger.warning("Parquet precedente rimosso perche' non riscritto: la lettura usera' il gzip aggiornato")
         temps.clear()
 
         side = {

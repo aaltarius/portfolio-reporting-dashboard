@@ -1504,7 +1504,7 @@ function downloadShoppingList(idx){{
     num(l.price||l.prezzo||0),num(l.amount||l.importo||0),
   ]));
   const csv='\\ufeff'+rows.map(r=>r.map(cell).join(';')).join('\\r\\n')+'\\r\\n';
-  const monthId=String(dec.month_id||(dec.created_at||'').slice(0,16).replace(/[:T]/g,'-')||'foto').replace(/\//g,'-');
+  const monthId=String(dec.month_id||(dec.created_at||'').slice(0,16).replace(/[:T]/g,'-')||'foto').replace(/\\//g,'-');
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([csv],{{type:'text/csv;charset=utf-8'}}));
   a.download='sator_lista_spesa_'+monthId+'.csv';

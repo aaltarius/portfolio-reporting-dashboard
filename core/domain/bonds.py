@@ -55,8 +55,8 @@ def calc_ytm_and_duration(
     Restituisce (ytm, modified_duration). Entrambi None se non calcolabili
     (scaduto, dati mancanti, bisection non converge).
 
-    YTM convention: tasso continuo-equivalente annuo che uguaglia il PV dei
-    flussi futuri (cedole + rimborso) al prezzo di mercato corrente.
+    YTM convention: tasso EFFETTIVO annuo y tale che sum(cf / (1 + y)^t) = prezzo
+    di mercato corrente (flussi futuri = cedole + rimborso, t in anni).
     """
     from core.domain.calendar import CEDOLA_FREQ_MONTHS, CEDOLA_FREQ_PAYMENTS
 
@@ -161,6 +161,9 @@ def calc_ytm_and_duration(
         return ytm, None
 
     macaulay = weighted_pv / total_pv
-    # Modified Duration = Macaulay / (1 + YTM/freq)
-    modified = macaulay / (1.0 + ytm / freq)
+    # Il prezzo e' scontato con un tasso EFFETTIVO ANNUO (cf / (1 + y)^t), quindi la derivata del prezzo
+    # rispetto a quello stesso tasso e' Macaulay / (1 + y) per qualunque frequenza di cedola. Dividere per
+    # (1 + y/freq) vale solo per un tasso nominale composto `freq` volte l'anno, e con cedole semestrali
+    # sovrastimava la duration (4,37 invece di 4,21 anni nel caso verificato, DEF-01).
+    modified = macaulay / (1.0 + ytm)
     return ytm, modified
