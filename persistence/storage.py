@@ -124,7 +124,7 @@ def _migrate_json_to_data_dir():
 # ---------------------------------------------------------------------------
 # Domain constants
 # ---------------------------------------------------------------------------
-APP_VERSION    = "5.7.22"
+APP_VERSION    = "5.7.23"
 SCHEMA_VERSION = "3.4"
 
 TIPI_EVENTO_PORTAFOGLIO = [

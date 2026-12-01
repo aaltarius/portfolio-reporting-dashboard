@@ -19,6 +19,7 @@ Questo file è stato riscritto in forma sintetica il 02/11/2026. Il testo integr
 - Copia pulita (`crea_versione_pulita.bat`): copia solo i file elencati e si blocca se trova dati, chiavi o cartelle riservate.
 
 ### Modificato
+- Termometro: importi in euro e percentuali di «Oggi», «5 giorni», «1 mese» e «Da inizio anno» sono al netto di cedole, dividendi e realizzi (solo variazioni di prezzo); la percentuale è l'importo diviso il costo residuo delle posizioni aperte, quindi ha sempre lo stesso segno degli euro. Picco, serie di giorni, anno e volatilità usano la curva dei soli prezzi. Nota esplicativa sotto i quattro riquadri.
 - Backup: le cartelle automatiche non contengono più il database benchmark (pesavano 35 MB l'una, ora circa 2 MB); ne resta una sola copia di sicurezza, `backups/benchmarks_ultimo.sqlite3`, aggiornata solo quando il database cambia.
 - Cache: la pulizia dei file vecchi e orfani (figure e artefatti pagina) parte da sola all'avvio, al massimo ogni 6 ore; prima partiva solo dal pulsante «Ottimizza cache» e la cartella delle figure era arrivata a 14.000 file. Una pulizia una tantum ha riportato il progetto da circa 800 a 223 MB.
 - Portafoglio, riquadri iniziali: i colori di «P/L Pos. Aperte» e «P/L Storico» sono scambiati per coincidere con le linee del grafico P/L (pos. aperte verde, storico azzurro); «Total Return» invariato.

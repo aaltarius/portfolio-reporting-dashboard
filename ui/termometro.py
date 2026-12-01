@@ -430,6 +430,8 @@ def build_portfolio_termometro_html(pulse: dict[str, Any] | None) -> str:
         " · al netto di versamenti e prelievi</div></div>"
         "<div class='ptf-pulse-body'>"
         f"<div class='ptf-pulse-hz'>{cells}</div>"
+        "<div class='ptf-pulse-note ptf-pulse-center'>importi e percentuali al netto di cedole, dividendi e realizzi: "
+        "solo variazioni di prezzo; la % è sul costo delle posizioni aperte</div>"
         f"{_drawdown_row(pulse.get('drawdown'))}"
         f"{_stats_row(pulse)}"
         f"{_category_tiles(pulse.get('categories') or [])}"

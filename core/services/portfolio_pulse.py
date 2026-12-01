@@ -1,12 +1,12 @@
 """Termometro del portafoglio: lettura "a colpo d'occhio" dell'andamento.
 
 Funzioni pure, nessuna dipendenza da Streamlit. Nessuna formula nuova:
-- rendimento % del portafoglio dalla curva TWR esistente
-  (`core.domain.returns.build_portfolio_return_curve`), quindi neutro
-  rispetto a versamenti e prelievi;
-- importi in EUR degli orizzonti dalla variazione della colonna "P/L" dello
-  storico (Valore - Capitale: neutra rispetto a versamenti e prelievi,
-  include cedole e realizzi, quindi coerente con il rendimento TWR);
+- % degli orizzonti = importo in EUR / costo residuo delle posizioni aperte
+  (come «P/L Pos. Aperte» in Overview): stesso segno degli euro, al netto di
+  cedole, dividendi e realizzi; curva a catena dei soli prezzi (`_price_return_curve`)
+  per picco, serie, anno e volatilita' (ripiego sul TWR se mancano le colonne);
+- importi in EUR degli orizzonti dalle variazioni delle colonne `PL_<ticker>`
+  (solo variazioni di mercato: al netto di cedole, dividendi e realizzi);
 - importi in EUR per categoria e ampiezza dalle variazioni delle colonne
   `PL_<ticker>` (stessa regola di `core.services.analysis.build_pl_delta_series`:
   solo variazioni di mercato); uno strumento aperto dentro la finestra parte
@@ -52,6 +52,25 @@ def _drop_synthetic_trailing_row(dfh: pd.DataFrame, data: dict[str, Any]) -> pd.
         return dfh
     last = pd.to_datetime(dfh.iloc[-1]["Data"]).strftime("%Y-%m-%d")
     return dfh.iloc[:-1] if last not in real_dates else dfh
+
+
+def _price_return_curve(work: pd.DataFrame) -> pd.DataFrame:
+    """Curva di rendimento dei soli prezzi (colonne date_dt, indice, ret), come gli importi in EUR del Termometro.
+
+    Rendimento giornaliero = somma delle variazioni `PL_<ticker>` degli strumenti aperti in entrambi i giorni,
+    diviso il valore delle posizioni aperte del giorno prima (`ValoreAperto`). Acquisti, vendite, versamenti,
+    cedole, dividendi e realizzi non spostano la curva. Vuota se mancano le colonne necessarie."""
+    pl_cols = [c for c in work.columns if str(c).startswith("PL_")]
+    if not pl_cols or "ValoreAperto" not in work.columns or work.empty:
+        return pd.DataFrame(columns=["date_dt", "indice", "ret"])
+    pl = work[pl_cols].apply(pd.to_numeric, errors="coerce")
+    both = pl.notna() & pl.shift(1).notna()
+    delta = (pl - pl.shift(1)).where(both).sum(axis=1)
+    prev_value = pd.to_numeric(work["ValoreAperto"], errors="coerce").shift(1)
+    ret = (delta / prev_value.where(prev_value.abs() > 1e-9)).replace([np.inf, -np.inf], np.nan)
+    ret = ret.fillna(0.0).clip(lower=-0.95, upper=5.0)
+    ret.iloc[0] = 0.0
+    return pd.DataFrame({"date_dt": work["Data"].to_numpy(), "indice": 100.0 * (1.0 + ret).cumprod().to_numpy(), "ret": ret.to_numpy()})
 
 
 def _reference_positions(dates: pd.Series) -> dict[str, tuple[int, bool]]:
@@ -247,7 +266,10 @@ def build_portfolio_pulse(
     dates = work["Data"]
     refs = _reference_positions(dates)
 
-    curve = build_portfolio_return_curve(work)
+    # Curva dei soli prezzi (come gli importi in EUR); se mancano le colonne dei singoli strumenti, ripiego sul TWR.
+    curve = _price_return_curve(work)
+    if curve.empty:
+        curve = build_portfolio_return_curve(work)
     index_by_date = curve.set_index("date_dt")["indice"] if not curve.empty else pd.Series(dtype=float)
 
     horizons = []
@@ -256,14 +278,15 @@ def build_portfolio_pulse(
         if ref_pos < 0 or ref_pos >= last_pos:
             horizons.append({"key": key, "label": label, "eur": None, "pct": None, "partial": partial})
             continue
-        eur = _finite(work.iloc[last_pos]["P/L"]) if "P/L" in work.columns else None
-        eur_ref = _finite(work.iloc[ref_pos]["P/L"]) if "P/L" in work.columns else None
-        eur = eur - eur_ref if eur is not None and eur_ref is not None else None
+        # Solo variazioni di mercato (colonne PL_<ticker>): niente cedole, dividendi
+        # e realizzi, come per bilancia, categorie e contributori.
+        deltas = _pl_delta_by_ticker(work, ref_pos, last_pos)
+        eur = sum(deltas.values()) if deltas else None
+        # % = euro / costo residuo delle posizioni aperte (come «P/L Pos. Aperte» in Overview): stesso segno degli euro.
         pct = None
-        ref_idx = _finite(index_by_date.get(dates.iloc[ref_pos]))
-        last_idx = _finite(index_by_date.get(dates.iloc[last_pos]))
-        if ref_idx and last_idx is not None:
-            pct = last_idx / ref_idx - 1.0
+        cost = _finite(work.iloc[last_pos]["Costo"]) if "Costo" in work.columns else None
+        if eur is not None and cost is not None and abs(cost) > 1e-9:
+            pct = eur / abs(cost)
         horizons.append({"key": key, "label": label, "eur": eur, "pct": pct, "partial": partial})
 
     drawdown = None
