@@ -77,6 +77,7 @@ def build_pl_calendar_html(cal: dict[str, Any] | None) -> str:
     weeks = cal["weeks"]
     max_abs = float(cal.get("max_abs") or 1.0)
     by_pos = {(c["weekday"], c["week"]): c for c in cal["cells"]}
+    closed_pos = {(c["weekday"], c["week"]): c for c in cal.get("closed") or []}
     head = "".join(f"<div class='ptf-plcal-wk'>{html.escape(_dm(w))}</div>" if i % 2 == 0 else "<div class='ptf-plcal-wk'></div>" for i, w in enumerate(weeks))
     rows = []
     for wd, label in enumerate(_WEEKDAYS):
@@ -84,7 +85,12 @@ def build_pl_calendar_html(cal: dict[str, Any] | None) -> str:
         for wi in range(len(weeks)):
             c = by_pos.get((wd, wi))
             if c is None:
-                cells.append("<div class='ptf-plcal-cell is-empty'></div>")
+                k = closed_pos.get((wd, wi))
+                if k is None:
+                    cells.append("<div class='ptf-plcal-cell is-empty'></div>")
+                else:
+                    cells.append(f"<div class='ptf-plcal-cell is-closed' title='{html.escape(_dm(k['day']))}: mercato chiuso'>"
+                                 f"<span class='d'>{html.escape(k['day'][8:10])}</span><b>Chiuso</b></div>")
                 continue
             eur = float(c["eur"])
             tone = "up" if eur > 0.005 else "down" if eur < -0.005 else "flat"

@@ -10,6 +10,8 @@ from typing import Any
 
 import pandas as pd
 
+from core.market_days import closed_weekdays
+
 
 def daily_market_change(dfh: pd.DataFrame | None) -> pd.Series:
     """Serie (indice = data) della variazione di P/L del giorno dovuta al mercato; vuota se non ci sono colonne `PL_`."""
@@ -36,6 +38,13 @@ def build_pl_calendar(dfh: pd.DataFrame | None, *, weeks: int = 13) -> dict[str,
              for d, v in daily.items() if d - pd.Timedelta(days=d.weekday()) >= first]
     if not cells:
         return None
+    # Giorni feriali senza alcuna quotazione (feste): celle «Chiuso» al loro posto, fuori dai conteggi del P/L.
+    closed = []
+    for day in closed_weekdays(daily.index):
+        d = pd.Timestamp(day)
+        monday = d - pd.Timedelta(days=d.weekday())
+        if monday in starts:
+            closed.append({"day": day, "week": starts.index(monday), "weekday": d.weekday()})
     week_stats = []
     for wi in range(len(starts)):
         vals = [c["eur"] for c in cells if c["week"] == wi]
@@ -48,6 +57,7 @@ def build_pl_calendar(dfh: pd.DataFrame | None, *, weeks: int = 13) -> dict[str,
     return {
         "weeks": [s.strftime("%Y-%m-%d") for s in starts],
         "cells": cells,
+        "closed": closed,
         "max_abs": max(abs(c["eur"]) for c in cells) or 1.0,
         "total": sum(c["eur"] for c in cells),
         "up_days": sum(1 for c in cells if c["eur"] > 0.005),

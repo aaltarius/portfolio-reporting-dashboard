@@ -1080,6 +1080,8 @@ div[data-testid="stDataFrame"], div[data-testid="stDataEditor"], div[data-testid
 .ptf-plcal-cell .d{font-size:.66rem;color:var(--ptf-muted)}
 .ptf-plcal-cell b{font-size:.78rem;color:var(--ptf-text)}
 .ptf-plcal-cell.is-empty{background:transparent;border-color:transparent}
+.ptf-plcal-cell.is-closed{background:transparent;border-style:dashed}
+.ptf-plcal-cell.is-closed b{font-size:.62rem;font-weight:500;color:var(--ptf-muted)}
 .ptf-plcal-cell.is-up{background:color-mix(in srgb, var(--ptf-success, #16a34a) calc(var(--i, .3) * 100%), var(--ptf-surface));border-color:transparent}
 .ptf-plcal-cell.is-down{background:color-mix(in srgb, var(--ptf-danger, #dc2626) calc(var(--i, .3) * 100%), var(--ptf-surface));border-color:transparent}
 .ptf-plcal-cell.is-strong b,.ptf-plcal-cell.is-strong .d{color:#fff}

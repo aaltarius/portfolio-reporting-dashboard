@@ -3,6 +3,21 @@ from __future__ import annotations
 from typing import Any
 
 
+def _closed_days_of_figure(fig) -> list[str]:
+    """Giorni feriali di mercato chiuso: senza punto in nessuna traccia (regola unica in core.market_days)."""
+    from core.market_days import closed_weekdays
+
+    xs: list[Any] = []
+    for trace in getattr(fig, "data", ()):
+        x = getattr(trace, "x", None)
+        if x is not None:
+            xs.extend(list(x))
+    try:
+        return closed_weekdays(xs)
+    except Exception:  # noqa: BLE001 - un asse insolito non deve mai rompere il grafico
+        return []
+
+
 def _apply_chart_chrome(
     fig,
     settings: dict[str, Any],
@@ -118,7 +133,11 @@ def _apply_chart_chrome(
         title_font=dict(size=x_title_font_size, family=global_style["font_family"]),
     )
     if bool(settings.get("skip_weekends", global_style.get("skip_weekends_default", False))):
-        fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])])
+        breaks: list[dict[str, Any]] = [dict(bounds=["sat", "mon"])]
+        closed = _closed_days_of_figure(fig)
+        if closed:
+            breaks.append(dict(values=closed))   # giorni feriali senza alcun punto (Natale, Capodanno, Pasqua...)
+        fig.update_xaxes(rangebreaks=breaks)
     fig.update_yaxes(
         automargin=True,
         showgrid=bool(settings.get("y_showgrid", True)),

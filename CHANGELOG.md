@@ -11,6 +11,7 @@ Questo file è stato riscritto in forma sintetica il 02/11/2026. Il testo integr
 - Pagina «A parità di investimento» (pulsante in sidebar, accanto a SATOR): confronta ETF, ETC e fondi con lo stesso capitale tra due date rispetto a uno strumento di riferimento; il capitale può essere libero, il totale speso su uno strumento o il controvalore a inizio periodo; tabella ordinabile con filtri, grafici Plotly (percorso giornaliero e colonne del P/L per ticker) e giudizio del periodo a gruppi. BTP esclusi; i due ETF a distribuzione hanno l'avviso «proventi non inclusi».
 
 ### Corretto
+- Giorni di festa (Natale, Capodanno, Pasqua): nei grafici a linea con asse delle date il giorno senza alcuna quotazione non lascia più un vuoto; nel Calendario del P/L compare la cella «Chiuso»; «Ripara buchi» non chiede più a mano i prezzi dei giorni in cui nessuno strumento ha un prezzo (con almeno 3 strumenti). Nessun prezzo viene inventato.
 - Salvataggio: due salvataggi quasi simultanei (app, form-server, aggiornamenti) non possono più cancellarsi un evento a vicenda; il ripristino rifiuta un backup danneggiato prima di toccare i dati e il relativo pulsante si disattiva.
 - Benchmark: un aggiornamento automatico dei prezzi non sovrascrive più un valore inserito a mano.
 - Ribilanciamento: una vendita troppo piccola per una quota intera non finanzia più il rinforzo.

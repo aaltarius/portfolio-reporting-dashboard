@@ -425,6 +425,10 @@ def preview_recent_gaps_fill(
     """
     cutoff = (date.today() - timedelta(days=days)).isoformat()
     missing_dates = [d for d in compute_missing_business_days(storico, ticker) if d >= cutoff]
+    # Un giorno in cui nessuno strumento ha un prezzo e la rete non ne ha per questo e' una festa: niente da scrivere a mano.
+    # Con meno di 3 strumenti non si puo' distinguere una festa da una dimenticanza (stessa soglia di `_market_closed_days`).
+    n_tickers = len({tk for day in storico.values() if isinstance(day, dict) for tk in day})
+    days_with_any_price = {d for d, day in storico.items() if isinstance(day, dict) and day}
     auto_fill: dict[str, float] = {}
     manual_dates: list[str] = []
     for date_str in missing_dates:
@@ -432,7 +436,7 @@ def preview_recent_gaps_fill(
         parsed = _coerce_positive_price(price) if price is not None else None
         if parsed is not None:
             auto_fill[date_str] = parsed
-        else:
+        elif n_tickers < 3 or date_str in days_with_any_price:
             manual_dates.append(date_str)
     return {
         "ticker": ticker,
